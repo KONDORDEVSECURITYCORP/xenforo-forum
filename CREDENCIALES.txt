@@ -1,0 +1,53 @@
+============================================
+   CREDENCIALES DEL FORO XENFORO-LARAVEL
+============================================
+
+USUARIO ADMINISTRADOR
+---------------------
+Username: Admin
+Password: admin123
+Email: admin@forum.com
+
+NOTA: ¡Cambiar la contraseña después del primer login!
+
+============================================
+   BASE DE DATOS
+============================================
+
+Host: 127.0.0.1
+Puerto: 3306
+Base de datos: xenforo_forum
+Usuario: admin
+Contraseña: DB_PASSWORD
+
+============================================
+   ACCESO AL FORO
+============================================
+
+URL Local: http://localhost:8000
+URL Login: http://localhost:8000/login
+URL Registro: http://localhost:8000/register
+
+============================================
+   GRUPOS DE USUARIO
+============================================
+
+1. Unregistered (ID: 1) - Visitantes
+2. Registered (ID: 2) - Usuarios registrados
+3. Moderating (ID: 3) - Moderadores
+4. Administrative (ID: 4) - Administradores
+
+============================================
+   COMANDOS ÚTILES
+============================================
+
+Iniciar servidor:
+  cd xenforo-forum
+  php artisan serve
+
+Limpiar caché:
+  php artisan cache:clear
+  php artisan config:clear
+  php artisan view:clear
+
+============================================

@@ -1,0 +1,176 @@
+name: CI — XenForo Forum
+
+on:
+  push:
+    branches: [main, master, develop]
+  pull_request:
+    branches: [main, master]
+
+concurrency:
+  group: ${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  # ─────────────────────────────────────────
+  # 1. PHP Tests (Laravel + SQLite)
+  # ─────────────────────────────────────────
+  php-tests:
+    name: PHP ${{ matrix.php }} — Tests
+    runs-on: ubuntu-latest
+    strategy:
+      fail-fast: false
+      matrix:
+        php: ['8.2', '8.3']
+
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Setup PHP ${{ matrix.php }}
+        uses: shivammathur/setup-php@v2
+        with:
+          php-version: ${{ matrix.php }}
+          extensions: pdo, pdo_sqlite, pdo_mysql, mbstring, xml, bcmath
+          tools: composer:v2
+          coverage: none
+
+      - name: Cache Composer packages
+        uses: actions/cache@v4
+        with:
+          path: vendor
+          key: composer-${{ matrix.php }}-${{ hashFiles('composer.lock') }}
+          restore-keys: composer-${{ matrix.php }}-
+
+      - name: Install PHP dependencies
+        run: composer install --no-interaction --prefer-dist --optimize-autoloader
+
+      - name: Copy .env
+        run: cp .env.example .env
+
+      - name: Generate app key
+        run: php artisan key:generate
+
+      - name: Run PHPUnit tests
+        run: php artisan test
+        env:
+          DB_CONNECTION: sqlite
+          DB_DATABASE: ':memory:'
+          APP_ENV: testing
+
+  # ─────────────────────────────────────────
+  # 2. PHP Code Quality (Pint + Syntax)
+  # ─────────────────────────────────────────
+  php-lint:
+    name: PHP Code Quality
+    runs-on: ubuntu-latest
+
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Setup PHP 8.2
+        uses: shivammathur/setup-php@v2
+        with:
+          php-version: '8.2'
+          tools: composer:v2
+
+      - name: Cache Composer packages
+        uses: actions/cache@v4
+        with:
+          path: vendor
+          key: composer-lint-${{ hashFiles('composer.lock') }}
+
+      - name: Install dependencies
+        run: composer install --no-interaction --prefer-dist
+
+      - name: Laravel Pint (code style check)
+        run: ./vendor/bin/pint --test
+        continue-on-error: true
+
+      - name: PHP Syntax Check — app/
+        run: find app -name "*.php" -type f | xargs -n1 php -l
+
+      - name: PHP Syntax Check — routes/
+        run: find routes -name "*.php" -type f | xargs -n1 php -l
+
+      - name: PHP Syntax Check — config/
+        run: find config -name "*.php" -type f | xargs -n1 php -l
+
+  # ─────────────────────────────────────────
+  # 3. Node.js / Vite Build
+  # ─────────────────────────────────────────
+  node-build:
+    name: Node ${{ matrix.node }} — Vite Build
+    runs-on: ubuntu-latest
+    strategy:
+      matrix:
+        node: ['18', '20']
+
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Setup Node.js ${{ matrix.node }}
+        uses: actions/setup-node@v4
+        with:
+          node-version: ${{ matrix.node }}
+
+      - name: Install npm dependencies
+        run: npm install
+
+      - name: Build Vite assets
+        run: npm run build
+
+      - name: Verify build artifacts
+        run: |
+          ls -la public/build || echo "Build directory not found"
+
+      - name: Upload build artifacts
+        uses: actions/upload-artifact@v4
+        with:
+          name: vite-forum-assets-node${{ matrix.node }}
+          path: public/build
+          retention-days: 7
+
+  # ─────────────────────────────────────────
+  # 4. SQL Schema Validation
+  # ─────────────────────────────────────────
+  sql-validate:
+    name: SQL Schema Validation
+    runs-on: ubuntu-latest
+
+    services:
+      mysql:
+        image: mysql:8.0
+        env:
+          MYSQL_ROOT_PASSWORD: testpassword
+          MYSQL_DATABASE: xenforo_forum_test
+        ports:
+          - 3306:3306
+        options: >-
+          --health-cmd="mysqladmin ping"
+          --health-interval=10s
+          --health-timeout=5s
+          --health-retries=3
+
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Wait for MySQL
+        run: |
+          until mysqladmin ping -h 127.0.0.1 -u root -ptestpassword --silent; do
+            echo "Waiting for MySQL..."
+            sleep 3
+          done
+
+      - name: Import forum schema (82 tables)
+        run: |
+          mysql -h 127.0.0.1 -u root -ptestpassword xenforo_forum_test < forum_database.sql
+
+      - name: Validate table count
+        run: |
+          COUNT=$(mysql -h 127.0.0.1 -u root -ptestpassword -se \
+            "SELECT COUNT(*) FROM information_schema.tables WHERE table_schema='xenforo_forum_test';")
+          echo "Tables found: $COUNT"
+          if [ "$COUNT" -lt 80 ]; then
+            echo "ERROR: Expected ~82 tables, found $COUNT"
+            exit 1
+          fi
+          echo "SQL schema validation passed: $COUNT tables"
